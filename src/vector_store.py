@@ -2,6 +2,8 @@
 
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.retrievers import BM25Retriever
+from langchain_classic.retrievers import EnsembleRetriever
 
 from src.config import EMBEDDING_MODEL_NAME, FAISS_INDEX_DIR
 
@@ -51,3 +53,26 @@ def load_vector_store():
     )
     print(f"[VectorStore] Loaded index with {vector_store.index.ntotal} vectors from {FAISS_INDEX_DIR}")
     return vector_store
+
+def get_ensemble_retriever(vector_store, top_k=3):
+    """Create an EnsembleRetriever combining FAISS and BM25.
+    
+    Args:
+        vector_store: A loaded FAISS vector store.
+        top_k: Number of documents to retrieve per retriever.
+        
+    Returns:
+        EnsembleRetriever: The combined retriever.
+    """
+    faiss_retriever = vector_store.as_retriever(search_kwargs={"k": top_k})
+    
+    # Extract documents from the FAISS docstore to build the BM25 index
+    docs = list(vector_store.docstore._dict.values())
+    bm25_retriever = BM25Retriever.from_documents(docs)
+    bm25_retriever.k = top_k
+    
+    ensemble_retriever = EnsembleRetriever(
+        retrievers=[bm25_retriever, faiss_retriever],
+        weights=[0.5, 0.5]
+    )
+    return ensemble_retriever

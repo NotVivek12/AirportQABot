@@ -28,3 +28,15 @@ CHUNK_OVERLAP = 50
 
 # ── Retriever ────────────────────────────────────────────────────────────────
 RETRIEVER_TOP_K = 3
+
+# ── API Settings ─────────────────────────────────────────────────────────────
+API_HOST = "127.0.0.1"
+API_PORT = 8000
+API_URL = f"http://{API_HOST}:{API_PORT}/chat"
+
+# ── LangSmith ────────────────────────────────────────────────────────────────
+# LangSmith automatically picks up these environment variables, but we define
+# them here for clarity and manual initialization if needed.
+LANGCHAIN_TRACING_V2 = os.getenv("LANGCHAIN_TRACING_V2", "false").lower() == "true"
+LANGCHAIN_PROJECT = os.getenv("LANGCHAIN_PROJECT", "Airport_QABot")
+LANGCHAIN_API_KEY = os.getenv("LANGCHAIN_API_KEY", "")

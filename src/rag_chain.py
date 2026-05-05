@@ -36,8 +36,20 @@ def _format_docs(docs):
     return "\n\n".join(doc.page_content for doc in docs)
 
 
+from langchain_core.globals import set_llm_cache
+from langchain_community.cache import SQLiteCache
+from langchain_classic.retrievers.document_compressors import CrossEncoderReranker
+from langchain_community.cross_encoders import HuggingFaceCrossEncoder
+from langchain_classic.retrievers import ContextualCompressionRetriever
+
+from src.vector_store import get_ensemble_retriever
+
+# ── Global Caching ───────────────────────────────────────────────────────────
+set_llm_cache(SQLiteCache(database_path=".langchain.db"))
+
+
 def build_chain(vector_store):
-    """Create an LCEL RAG chain backed by OpenRouter + FAISS.
+    """Create an LCEL RAG chain backed by OpenRouter + FAISS + BM25 + Re-ranking.
 
     Args:
         vector_store: A FAISS vector store instance.
@@ -52,14 +64,22 @@ def build_chain(vector_store):
         temperature=LLM_TEMPERATURE,
     )
 
-    retriever = vector_store.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": RETRIEVER_TOP_K},
+    # 1. Ensemble Retriever (Hybrid Search)
+    # Fetch top 10 chunks initially from both sparse and dense
+    base_retriever = get_ensemble_retriever(vector_store, top_k=10)
+
+    # 2. Re-ranker
+    cross_encoder = HuggingFaceCrossEncoder(model_name="cross-encoder/ms-marco-MiniLM-L-6-v2")
+    compressor = CrossEncoderReranker(model=cross_encoder, top_n=RETRIEVER_TOP_K)
+    
+    compression_retriever = ContextualCompressionRetriever(
+        base_compressor=compressor, 
+        base_retriever=base_retriever
     )
 
     chain = (
         {
-            "context": retriever | _format_docs,
+            "context": compression_retriever | _format_docs,
             "question": RunnablePassthrough(),
         }
         | PROMPT
@@ -67,4 +87,4 @@ def build_chain(vector_store):
         | StrOutputParser()
     )
 
-    return {"chain": chain, "retriever": retriever}
+    return {"chain": chain, "retriever": compression_retriever}

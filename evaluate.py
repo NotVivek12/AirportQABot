@@ -138,53 +138,65 @@ def evaluate_retrieval(retriever, test_cases):
     return hit_rate
 
 
+from ragas import evaluate
+from ragas.metrics import faithfulness, answer_relevance
+from datasets import Dataset
+from langchain_openai import ChatOpenAI
+from langchain_huggingface import HuggingFaceEmbeddings
+from src.config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL, LLM_MODEL_NAME, EMBEDDING_MODEL_NAME
+
 def evaluate_answers(chain, retriever, test_cases):
-    """Evaluate answer quality (keyword-based relevance check)."""
+    """Evaluate answer quality using Ragas (Faithfulness and Answer Relevance)."""
     print("=" * 60)
-    print("ANSWER QUALITY EVALUATION")
+    print("ANSWER QUALITY EVALUATION (RAGAS)")
     print("=" * 60)
 
-    correct = 0
-    faithful = 0
-    total = len(test_cases)
+    data = {
+        "question": [],
+        "answer": [],
+        "contexts": [],
+    }
 
+    # Generate answers and collect contexts
     for i, tc in enumerate(test_cases, 1):
         question = tc["question"]
-        expected = tc["expected_in_answer"]
-
+        print(f"Generating answer {i}/{len(test_cases)}: {question}")
+        
         answer = chain.invoke(question)
         docs = retriever.invoke(question)
-        all_chunk_text = " ".join(doc.page_content for doc in docs)
+        contexts = [doc.page_content for doc in docs]
+        
+        data["question"].append(question)
+        data["answer"].append(answer)
+        data["contexts"].append(contexts)
+        
+    dataset = Dataset.from_dict(data)
 
-        # Relevance: Does the answer contain expected keywords?
-        is_relevant = any(kw.lower() in answer.lower() for kw in expected)
+    # Initialize evaluator LLM and Embeddings
+    eval_llm = ChatOpenAI(
+        openai_api_key=OPENROUTER_API_KEY,
+        openai_api_base=OPENROUTER_BASE_URL,
+        model_name=LLM_MODEL_NAME,
+        temperature=0.0,
+    )
+    eval_embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
 
-        # Faithfulness: Is the answer grounded in retrieved chunks?
-        # (Simple check: answer keywords should appear in chunks OR answer says "sorry")
-        is_faithful = (
-            "sorry" in answer.lower()
-            or any(word.lower() in all_chunk_text.lower()
-                   for word in answer.split()
-                   if len(word) > 4)
-        )
+    print("\nRunning Ragas evaluation... This may take a moment.")
+    
+    # Run evaluation
+    result = evaluate(
+        dataset,
+        metrics=[faithfulness, answer_relevance],
+        llm=eval_llm,
+        embeddings=eval_embeddings,
+    )
+    
+    print("\nRagas Evaluation Results:")
+    print(result)
+    
+    relevance_pct = result.get("answer_relevance", 0.0) * 100
+    faithfulness_pct = result.get("faithfulness", 0.0) * 100
 
-        if is_relevant:
-            correct += 1
-        if is_faithful:
-            faithful += 1
-
-        rel_status = "✅" if is_relevant else "❌"
-        faith_status = "✅" if is_faithful else "⚠️"
-
-        print(f"  [{i:2d}] Relevance: {rel_status}  Faithfulness: {faith_status}  |  {question}")
-        print(f"       Answer: {answer[:120]}{'...' if len(answer) > 120 else ''}")
-        print()
-
-    relevance_pct = (correct / total) * 100
-    faithfulness_pct = (faithful / total) * 100
-
-    print(f"  Answer Relevance:   {correct}/{total} = {relevance_pct:.1f}%")
-    print(f"  Answer Faithfulness: {faithful}/{total} = {faithfulness_pct:.1f}%")
     print()
     return relevance_pct, faithfulness_pct
 

@@ -7,3 +7,8 @@ langchain-huggingface
 sentence-transformers
 streamlit
 python-dotenv
+fastapi
+uvicorn
+rank_bm25
+ragas
+requests

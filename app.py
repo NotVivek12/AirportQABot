@@ -1,12 +1,9 @@
 """Streamlit Chat UI for the Airport Q&A Bot."""
 
 import streamlit as st
+import requests
 
-from src.config import FAISS_INDEX_DIR
-from src.data_loader import load_documents
-from src.vector_store import create_vector_store, load_vector_store
-from src.rag_chain import build_chain
-
+from src.config import API_URL
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -17,24 +14,6 @@ st.set_page_config(
 
 st.title("SkyPort Airport Q&A Bot")
 st.caption("Ask me anything about SkyPort International Airport — flights, baggage, transport, services & more!")
-
-
-# ── Initialize RAG pipeline (cached so it only runs once) ────────────────────
-@st.cache_resource(show_spinner="🔧 Loading knowledge base & building AI pipeline…")
-def init_pipeline():
-    """Load (or create) the FAISS index and build the RAG chain."""
-    # Reuse existing index if available, otherwise build from scratch
-    if FAISS_INDEX_DIR.exists():
-        vector_store = load_vector_store()
-    else:
-        chunks = load_documents()
-        vector_store = create_vector_store(chunks)
-
-    result = build_chain(vector_store)
-    return result["chain"], result["retriever"]
-
-
-chain, retriever = init_pipeline()
 
 # ── Session state for chat history ───────────────────────────────────────────
 if "messages" not in st.session_state:
@@ -61,19 +40,30 @@ if user_input := st.chat_input("Type your question here…"):
     with st.chat_message("user"):
         st.markdown(user_input)
 
-    # Get AI response
+    # Get AI response via FastAPI backend
     with st.chat_message("assistant"):
         with st.spinner("Thinking…"):
-            answer = chain.invoke(user_input)
-            source_docs = retriever.invoke(user_input)
+            try:
+                response = requests.post(API_URL, json={"question": user_input})
+                response.raise_for_status()
+                data = response.json()
+                
+                answer = data.get("answer", "Error: No answer provided.")
+                source_docs = data.get("sources", [])
+                
+                st.markdown(answer)
 
-        st.markdown(answer)
+                # Show source chunks in an expander for transparency
+                with st.expander("📄 Sources used"):
+                    for i, doc in enumerate(source_docs, 1):
+                        st.markdown(f"**Chunk {i}:**")
+                        content = doc.get("page_content", "")
+                        st.text(content[:300] + ("…" if len(content) > 300 else ""))
+                        st.divider()
 
-        # Show source chunks in an expander for transparency
-        with st.expander("📄 Sources used"):
-            for i, doc in enumerate(source_docs, 1):
-                st.markdown(f"**Chunk {i}:**")
-                st.text(doc.page_content[:300] + ("…" if len(doc.page_content) > 300 else ""))
-                st.divider()
+                st.session_state.messages.append({"role": "assistant", "content": answer})
 
-    st.session_state.messages.append({"role": "assistant", "content": answer})
+            except requests.exceptions.ConnectionError:
+                st.error("⚠️ Cannot connect to the backend API. Please ensure the FastAPI server is running.")
+            except Exception as e:
+                st.error(f"⚠️ An error occurred: {e}")
